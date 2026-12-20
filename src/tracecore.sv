@@ -1,31 +1,9 @@
-`timescale 1ns / 1ps
-//////////////////////////////////////////////////////////////////////////////////
-// Company: 
-// Engineer: 
-// 
-// Create Date: 11/10/2026 11:36:10 PM
-// Design Name: 
-// Module Name: tracecore
-// Project Name: 
-// Target Devices: 
-// Tool Versions: 
-// Description: 
-// 
-// Dependencies: 
-// 
-// Revision:
-// Revision 0.01 - File Created
-// Additional Comments:
-// 
-//////////////////////////////////////////////////////////////////////////////////
-
 /**
  * TraceCore v0.1 core: 2-stage F | DX pipeline with cycle-exact timing.
  * Implements docs/spec.md. Instruction memory is external (synchronous read).
+ * Opcodes are localparams (no package) so the Tiny Tapeout Yosys flow accepts it.
  */
-module tracecore
-    import tracecore_pkg::*;
-#(
+module tracecore #(
     parameter  int DEPTH    = 256,
     parameter  int NUM_PINS = 8,
     localparam int AW       = $clog2(DEPTH)
@@ -47,14 +25,19 @@ module tracecore
     logic [NUM_PINS-1:0] pins;
     logic [15:0]         wait_cnt;
 
+    localparam logic [3:0] OP_NOP   = 4'h0, OP_SETI = 4'h1, OP_ADDI  = 4'h2,
+                           OP_SHR   = 4'h3, OP_OUT  = 4'h4, OP_WAIT  = 4'h5,
+                           OP_BNZ   = 4'h6, OP_JMP  = 4'h7, OP_WAITX = 4'h8,
+                           OP_HALT  = 4'hF;
+
     logic [15:0] ir;
-    opcode_t     op;
+    logic [3:0]  op;
     logic [2:0]  rd, rs;
     logic [7:0]  imm8;
     logic [11:0] imm12;
 
     assign ir    = imem_rdata;
-    assign op    = opcode_t'(ir[15:12]);
+    assign op    = ir[15:12];
     assign rd    = ir[11:9];
     assign rs    = ir[8:6];
     assign imm8  = ir[7:0];
@@ -63,6 +46,7 @@ module tracecore
     logic          exec, is_wait, is_halt, wait_stall, taken, stall;
     logic [15:0]   wait_n;
     logic [AW-1:0] pc_dx, target;
+    logic [15:0]   off16;
 
     /**
      * Control: decides stall (hold pc/ir), flush (taken branch), and next pc.
@@ -75,15 +59,17 @@ module tracecore
 
         wait_stall = is_wait && ((wait_cnt == 0 && wait_n > 1) || wait_cnt > 1);
 
-        unique case (op)
+        case (op)
             OP_NOP, OP_SETI, OP_ADDI, OP_SHR, OP_OUT,
             OP_WAIT, OP_BNZ, OP_JMP, OP_WAITX: is_halt = 1'b0;
+            OP_HALT:                           is_halt = exec;
             default:                           is_halt = exec;
         endcase
 
         taken  = exec && ((op == OP_BNZ && regs[rd] != 0) || op == OP_JMP);
         pc_dx  = pc - 1'b1;
-        target = (op == OP_JMP) ? imm12[AW-1:0] : pc_dx + AW'($signed(imm8));
+        off16  = {{8{imm8[7]}}, imm8};
+        target = (op == OP_JMP) ? imm12[AW-1:0] : pc_dx + off16[AW-1:0];
 
         stall  = halted || is_halt || wait_stall;
     end
@@ -91,6 +77,8 @@ module tracecore
     assign imem_en   = !stall;
     assign imem_addr = pc;
     assign pins_out  = pins;
+
+    wire _unused = &{1'b0, off16};
 
     /**
      * State update. Synchronous active-low reset; every flop reset (spec §6).

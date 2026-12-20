@@ -1,20 +1,17 @@
-<!---
-
-This file is used to generate your project datasheet. Please fill in the information below and delete any unused
-sections.
-
-You can also include images in this folder and reference them in the markdown. Each image must be less than
-512 kb in size, and the combined size of all images must be less than 1 MB.
--->
-
 ## How it works
 
-Explain how your project works
+TraceCore is a small programmable processor built for driving pins with cycle-exact timing. Protocols such as UART, SPI and I2C are written as firmware for its custom 16-bit ISA instead of being fixed in hardware.
+
+The core is a 2-stage pipeline (fetch | decode+execute) with 8 general registers. Every instruction has a fixed, documented cycle count: 1 cycle for most instructions, 2 for a taken branch or jump, and exactly n cycles for `WAIT n`. Because of this, bit timing is set exactly by the program.
+
+This first version runs a built-in demo program from ROM: it sends `0x55` (`U`) over UART on `uo[0]` repeatedly at 115200 baud (50 MHz clock).
 
 ## How to test
 
-Explain how to use your project
+1. Set the clock to 50 MHz and pulse `rst_n` low.
+2. Connect a UART receiver (115200 8N1) or a logic analyzer to `uo[0]`. You should see `U` repeated.
+3. `uio[0]` (HALTED) stays low while the program runs.
 
 ## External hardware
 
-List external hardware used in your project (e.g. PMOD, LED display, etc), if any
+A logic analyzer or USB-UART adapter on `uo[0]`.
