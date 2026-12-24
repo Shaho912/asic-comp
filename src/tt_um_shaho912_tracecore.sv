@@ -51,3 +51,5 @@ module tt_um_shaho912_tracecore (
     wire _unused = &{ena, ui_in, uio_in, 1'b0};
 
 endmodule
+
+`default_nettype wire
