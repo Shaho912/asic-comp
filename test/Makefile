@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = tracecore.sv imem_rom.sv tt_um_shaho912_tracecore.sv
+PROJECT_SOURCES = tracecore.sv imem_ram.sv sync_ff2.sv spi_loader.sv tt_um_shaho912_tracecore.sv
 
 ifneq ($(GATES),yes)
 
