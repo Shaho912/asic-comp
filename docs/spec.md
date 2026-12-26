@@ -1,4 +1,4 @@
-# TraceCore v0.2 — Core Specification
+# TraceCore v0.3 — Core Specification
 
 ## 1. Overview
 
@@ -63,21 +63,32 @@ The address of the instruction in DX is always `pc - 1`. This holds after sequen
 
 ## 4. ISA
 
-16-bit instructions. `op = ir[15:12]`.
+16-bit instructions. `op = ir[15:12]`. Fields marked `bank` select the pin bank: 0 = `p0..p7`, 1 = `od0..od3` (§11).
 
-| op  | Mnemonic | Encoding                         | Operation |
-|-----|----------|----------------------------------|-----------|
-| 0x0 | `NOP`    | —                                | nothing |
-| 0x1 | `SETI`   | `rd[11:9] imm8[7:0]`             | `rd = imm8` |
-| 0x2 | `ADDI`   | `rd[11:9] imm8[7:0]`             | `rd = rd + sext(imm8)` (8-bit wrap) |
-| 0x3 | `SHR`    | `rd[11:9]`                       | `rd = rd >> 1` (logical) |
-| 0x4 | `OUT`    | `pin[11:9] rs[8:6]`              | `pins[pin] = rs[0]` |
-| 0x5 | `WAIT`   | `n[11:0]`, n ≥ 1                 | stall for n cycles |
-| 0x6 | `BNZ`    | `rs[11:9] off8[7:0]`             | if `rs != 0`: `pc = (pc-1) + sext(off8)` |
-| 0x7 | `JMP`    | `addr[11:0]`                     | `pc = addr` (low `PC_W` bits) |
-| 0x8 | `WAITX`  | `n[11:0]`, n ≥ 1                 | stall for 16·n cycles |
-| 0xF | `HALT`   | —                                | stop |
-| other | —      | —                                | treated as `HALT` |
+| op  | Mnemonic | Encoding                                          | Operation |
+|-----|----------|---------------------------------------------------|-----------|
+| 0x0 | `NOP`    | —                                                 | nothing |
+| 0x1 | `SETI`   | `rd[11:9] imm8[7:0]`                              | `rd = imm8` |
+| 0x2 | `ADDI`   | `rd[11:9] imm8[7:0]`                              | `rd = rd + sext(imm8)` (8-bit wrap) |
+| 0x3 | `SHR`    | `rd[11:9]`, `ir[0] = 0`                           | `rd = rd >> 1` (logical) |
+| 0x3 | `SHL`    | `rd[11:9]`, `ir[0] = 1`                           | `rd = rd << 1` (8-bit) |
+| 0x4 | `OUT`    | `pin[11:9] rs[8:6] bank[5] bit[4:2]`              | bank 0: `uo[pin] = rs[bit]`; bank 1: od`pin` released if `rs[bit]`, else driven low |
+| 0x5 | `WAIT`   | `n[11:0]`, n ≥ 1                                  | stall for n cycles |
+| 0x6 | `BNZ`    | `rs[11:9] off8[7:0]`                              | if `rs != 0`: `pc = (pc-1) + sext(off8)` |
+| 0x7 | `JMP`    | `addr[11:0]`                                      | `pc = addr` (low `PC_W` bits) |
+| 0x8 | `WAITX`  | `n[11:0]`, n ≥ 1                                  | stall for 16·n cycles |
+| 0x9 | `IN`     | `rd[11:9] pin[8:6] bank[5] mode[1:0] = 00`        | `rd = {7'b0, in}` |
+| 0x9 | `INSL`   | same, `mode = 01`                                 | `rd = {rd[6:0], in}` (shift in from the right: MSB-first) |
+| 0x9 | `INSR`   | same, `mode = 10`                                 | `rd = {in, rd[7:1]}` (shift in from the left: LSB-first) |
+| 0x9 | `INA`    | `rd[11:9] bank[5] mode = 11`                      | bank 0: `rd = ui[7:0]`; bank 1: `rd = {4'b0, od pads[3:0]}` |
+| 0xA | `WAITL`  | `pin[11:9] lvl[8] bank[5]`                        | stall until the pin reads `lvl` |
+| 0xB | `BZ`     | `rs[11:9] off8[7:0]`                              | if `rs == 0`: `pc = (pc-1) + sext(off8)` |
+| 0xF | `HALT`   | —                                                 | stop |
+| other | —      | —                                                 | treated as `HALT` |
+
+`in` is the selected input pin as the core sees it (after the synchronizers, §11). Unused encoding bits must be 0. Every v0.1 program encodes to the same words in v0.3.
+
+Assembler syntax: `OUT p2, r1.7` drives bit 7 of r1 (`.bit` defaults to 0). `INA r1` reads `ui`, `INA r1, od` reads the od pads. `WAITL p0, 0` waits for `ui[0]` to read 0.
 
 Assembler pseudo-op: `DELAY n` expands to `WAIT` or `WAITX`+`WAIT`, adding up to exactly n cycles.
 
@@ -87,10 +98,11 @@ This is what the RTL, ISS and testbench must all agree on.
 
 | Instruction | Cycles |
 |-------------|--------|
-| NOP, SETI, ADDI, SHR, OUT, BNZ not taken | 1 |
-| BNZ taken, JMP | 2 |
+| NOP, SETI, ADDI, SHR, SHL, OUT, IN, INSL, INSR, INA, BNZ/BZ not taken | 1 |
+| BNZ/BZ taken, JMP | 2 |
 | WAIT n | n |
 | WAITX n | 16·n |
+| WAITL pin, lvl | 1 + the number of cycles before the pin reads `lvl` (1 if it already does) |
 
 ### Branch / JMP (flush)
 
@@ -171,9 +183,9 @@ When HALT is in DX: `halted <= 1`, and the core stalls permanently. `pc` and `ir
    - No X on `pins_out` after reset.
 5. **Gate-level simulation** of the Tiny Tapeout netlist, running the same tests.
 
-## 9. Out of scope for v0.2
+## 9. Out of scope for v0.3
 
-Input pins and `IN` / `WAIT.EDGE` / `MEASURE`, the timebase and capture FIFO, program readback over SPI, and a second lane.
+`MEASURE` and a free-running timebase, the capture FIFO, logic ops (AND/XOR), program readback over SPI, and a second lane.
 
 ## 10. Program loader (SPI target)
 
@@ -241,3 +253,67 @@ The read port is identical to `imem.sv`, so the core does not change. Writes onl
 - **Directed:** load the UART program over SPI in cocotb, release CS, and diff pin events against the ISS, which is the same test as today but with a real load.
 - **Edge cases:** CS released mid-word, a program longer than `IMEM_DEPTH`, two loads back to back (the second must fully replace the first where it overlaps), and `rst_n` pulsed after a load (the program must restart without reloading).
 - **Assertions:** `we` only while the core is in reset, and `waddr < IMEM_DEPTH` whenever `we`.
+
+## 11. Inputs and open-drain pins (v0.3)
+
+### Pin banks
+
+| Name       | Pads        | OUT                                   | IN / WAITL read |
+|------------|-------------|---------------------------------------|-----------------|
+| `p0..p7`   | `uo[n]`, `ui[n]` | drives `uo[n]` (push-pull)       | `ui[n]` |
+| `od0..od3` | `uio[4+n]`  | 0 = drive low, 1 = release (open-drain) | the pad itself |
+
+Open-drain pins are for I2C and similar buses: the chip only ever pulls low or lets go, and an external pull-up makes the line high. On the chip, `uio_out[7:4] = 0` and `uio_oe[7:4] = ~od_release[3:0]`. After reset, all od pins are **released**. Reading an od pin returns the real pad level, so it reads 0 when the chip or another device pulls the line low (I2C ACK, clock stretching, arbitration).
+
+The core computes an od read as `od_release[n] & pins_in[8+n]`: its own pull-down shows up immediately, while other devices are seen through the synchronizer. After **releasing** an od pin, wait at least 3 cycles before reading it, because the real pad needs time to rise (pull-up) and pass through the synchronizer. Real I2C timing is far slower than this anyway.
+
+Event and stimulus files number the pins 0..7 for `p0..p7` and 8..11 for `od0..od3`. For od outputs, the logged value is 1 for released and 0 for driven low.
+
+### Synchronization and timing
+
+`ui[7:0]` and `uio_in[7:4]` pass through 2-flop synchronizers in the wrapper before reaching the core's `pins_in[11:0]`. The core, the ISS and the timing contract all work on `pins_in`:
+
+- An `IN` or `WAITL` in cycle c reads `pins_in` during cycle c.
+- A pad change that meets setup at rising edge E(k) appears on `pins_in` after E(k+1), so it is first visible in **cycle k+1**.
+
+This fixed 2-edge latency is the same every time, so programs see a deterministic delay. Because external signals are asynchronous, the exact cycle a change is first seen can vary by 1 depending on where it falls relative to the clock. Firmware should sample near the middle of a bit, which is the normal practice anyway.
+
+### WAITL
+
+WAITL holds the pipeline (like WAIT) while the pin does not read `lvl`. In the first cycle the pin reads `lvl`, it completes, and the next instruction executes in the following cycle. To wait for an edge, use two: `WAITL p1, 0` then `WAITL p1, 1` waits for a rising edge. There is no timeout. If the level never comes, the core waits until reset or a new SPI load.
+
+### Core interface additions
+
+| Port         | Dir | Width | Description |
+|--------------|-----|-------|-------------|
+| `pins_in`    | in  | 12    | synchronized inputs: `[7:0]` = ui, `[11:8]` = od pads (`uio_in[7:4]`) |
+| `od_release` | out | 4     | 1 = released, 0 = driving low; reset value `4'b1111` |
+
+### Example: UART receive (LSB first, from `ui[0]`)
+
+```
+      SETI r1, 0
+      SETI r2, 8
+      WAITL p0, 0        ; start bit first seen in cycle s
+      DELAY P + P//2 - 1 ; first sample at s + 1.5P, the middle of bit 0
+loop: INSR r1, p0        ; shift the bit in from the left
+      DELAY P-4          ; INSR + DELAY + ADDI + taken BNZ = P cycles
+      ADDI r2, -1
+      BNZ  r2, loop
+```
+
+The ISS self-test runs this against generated UART waveforms at several baud rates and start times, and receives every byte correctly.
+
+### Example: SPI controller bit, mode 0, MSB first
+
+```
+bit:  OUT  p2, r1.7      ; MOSI = MSB of the transmit byte
+      OUT  p1, r3        ; SCK high (r3 = 1)
+      INSL r4, p0        ; shift MISO into the receive byte
+      SHL  r1
+      OUT  p1, r0        ; SCK low (r0 = 0)
+      ADDI r2, -1
+      BNZ  r2, bit
+```
+
+Add `DELAY`s between the steps to set the SCK rate.

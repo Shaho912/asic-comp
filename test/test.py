@@ -112,3 +112,35 @@ async def test_reset_restarts_without_reload(dut):
     got = await record_pins(dut, CYCLES, 0)   # rst_n releases the core directly
     check(got, golden(prog), "after rst_n pulse")
     dut._log.info("PASS: rst_n restarted the loaded program without reloading")
+
+
+async def drive_uart_frame(dut, byte, period, pin=0):
+    """Drive one 8N1 frame on ui_in[pin], P clk cycles per bit, LSB first."""
+    bits = [0] + [(byte >> i) & 1 for i in range(8)] + [1]
+    for b in bits:
+        cur = dut.ui_in.value.to_unsigned()
+        dut.ui_in.value = (cur & ~(1 << pin)) | (b << pin)
+        await ClockCycles(dut.clk, period, rising=False)
+
+
+@cocotb.test()
+async def test_uart_receive(dut):
+    """Load a UART RX program, send it a byte on ui[0], expect the byte on uo_out."""
+    prog = tracecore.assemble(tracecore.uart_rx_src(P))
+    await setup(dut)
+    dut.ui_in.value = 1                     # line idle high
+    await spi_load(dut, prog)
+    await ClockCycles(dut.clk, 50, rising=False)
+    for byte in (0x5C, 0xA3):
+        if byte != 0x5C:                    # restart the program for the next byte
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3, rising=False)
+            dut.rst_n.value = 1
+            await ClockCycles(dut.clk, 50, rising=False)
+        assert dut.uio_out.value.to_unsigned() & 1 == 0, "halted before receiving"
+        await drive_uart_frame(dut, byte, P)
+        await ClockCycles(dut.clk, 50, rising=False)
+        assert dut.uio_out.value.to_unsigned() & 1 == 1, "program did not halt after the frame"
+        got = dut.uo_out.value.to_unsigned()
+        assert got == byte, f"received {got:#04x}, sent {byte:#04x}"
+        dut._log.info(f"PASS: received {byte:#04x} over UART on ui[0]")
